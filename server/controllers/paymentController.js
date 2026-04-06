@@ -148,18 +148,18 @@ exports.handleWebhook = async (req, res) => {
     if (event === 'payment.captured') {
       const payment = payload.payment.entity;
       await Transaction.findOneAndUpdate(
-        { orderId: payment.order_id },
+        { orderId: sanitizeString(payment.order_id) },
         {
           status: 'paid',
-          paymentId: payment.id,
-          method: payment.method,
+          paymentId: sanitizeString(payment.id),
+          method: sanitizeString(payment.method),
           webhookVerified: true,
         }
       );
     } else if (event === 'payment.failed') {
       const payment = payload.payment.entity;
       await Transaction.findOneAndUpdate(
-        { orderId: payment.order_id },
+        { orderId: sanitizeString(payment.order_id) },
         { status: 'failed', webhookVerified: true }
       );
     }
@@ -267,6 +267,10 @@ exports.getDashboardStats = async (req, res) => {
 exports.getTransaction = async (req, res) => {
   try {
     const { id } = req.params;
+    // Validate that id is a valid MongoDB ObjectId format
+    if (!/^[a-f\d]{24}$/i.test(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid transaction ID' });
+    }
     const transaction = await Transaction.findById(id);
     if (!transaction) return res.status(404).json({ success: false, message: 'Not found' });
     res.json({ success: true, transaction });
