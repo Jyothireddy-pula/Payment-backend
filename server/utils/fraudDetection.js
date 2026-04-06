@@ -15,6 +15,12 @@ function detectFraud(amount, contact, email) {
     flags.push('Suspicious Email');
   }
 
+  // Contact-based checks: flag missing or short contact numbers
+  if (!contact || contact.replace(/\D/g, '').length < 10) {
+    riskScore += 10;
+    flags.push('Missing/Invalid Contact');
+  }
+
   if (riskScore >= 70) return { flag: 'High Risk', riskScore, flags };
   if (riskScore >= 30) return { flag: 'Medium Risk', riskScore, flags };
   return { flag: null, riskScore, flags };

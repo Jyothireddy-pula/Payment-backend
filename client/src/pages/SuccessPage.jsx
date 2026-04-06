@@ -13,14 +13,15 @@ export default function SuccessPage() {
   const [windowSize, setWindowSize] = useState({ width: window.innerWidth, height: window.innerHeight });
 
   useEffect(() => {
-    if (!razorpay_payment_id) { navigate('/'); return; }
+    if (!razorpay_payment_id) {
+      navigate('/');
+      return;
+    }
     const timer = setTimeout(() => setShowConfetti(false), 5000);
     const handleResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener('resize', handleResize);
     return () => { clearTimeout(timer); window.removeEventListener('resize', handleResize); };
-  // navigate and razorpay_payment_id are stable references; including them would cause unnecessary re-runs
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [navigate, razorpay_payment_id]);
 
   const downloadReceipt = () => {
     const doc = new jsPDF();
