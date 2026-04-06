@@ -18,6 +18,8 @@ export default function SuccessPage() {
     const handleResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight });
     window.addEventListener('resize', handleResize);
     return () => { clearTimeout(timer); window.removeEventListener('resize', handleResize); };
+  // navigate and razorpay_payment_id are stable references; including them would cause unnecessary re-runs
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const downloadReceipt = () => {

@@ -8,6 +8,22 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
+// Sanitize a string value to prevent NoSQL injection (strip MongoDB operators)
+function sanitizeString(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[${}]/g, '');
+}
+
+// Escape a CSV field value
+function escapeCSVField(value) {
+  const str = String(value ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+
 // Create Order
 exports.createOrder = async (req, res) => {
   try {
@@ -67,7 +83,10 @@ exports.verifyPayment = async (req, res) => {
   try {
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
 
-    const body = razorpay_order_id + '|' + razorpay_payment_id;
+    const safeOrderId = sanitizeString(razorpay_order_id);
+    const safePaymentId = sanitizeString(razorpay_payment_id);
+
+    const body = safeOrderId + '|' + safePaymentId;
     const expectedSignature = crypto
       .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
@@ -75,15 +94,15 @@ exports.verifyPayment = async (req, res) => {
 
     if (expectedSignature !== razorpay_signature) {
       await Transaction.findOneAndUpdate(
-        { orderId: razorpay_order_id },
+        { orderId: safeOrderId },
         { status: 'failed' }
       );
       return res.status(400).json({ success: false, message: 'Invalid signature' });
     }
 
     const transaction = await Transaction.findOneAndUpdate(
-      { orderId: razorpay_order_id },
-      { status: 'paid', paymentId: razorpay_payment_id },
+      { orderId: safeOrderId },
+      { status: 'paid', paymentId: safePaymentId },
       { new: true }
     );
 
@@ -98,7 +117,8 @@ exports.verifyPayment = async (req, res) => {
 exports.paymentFailed = async (req, res) => {
   try {
     const { orderId } = req.body;
-    await Transaction.findOneAndUpdate({ orderId }, { status: 'failed' });
+    const safeOrderId = sanitizeString(orderId);
+    await Transaction.findOneAndUpdate({ orderId: safeOrderId }, { status: 'failed' });
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -157,27 +177,37 @@ exports.getTransactions = async (req, res) => {
     const { status, search, startDate, endDate, page = 1, limit = 20 } = req.query;
     const query = {};
 
-    if (status && status !== 'all') query.status = status;
+    const VALID_STATUSES = ['created', 'paid', 'failed', 'refunded'];
+    if (status && status !== 'all' && VALID_STATUSES.includes(status)) {
+      query.status = status;
+    }
     if (search) {
+      const safeSearch = sanitizeString(search).substring(0, 100);
+      const escapedSearch = safeSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { paymentId: { $regex: search, $options: 'i' } },
-        { orderId: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
+        { paymentId: { $regex: escapedSearch, $options: 'i' } },
+        { orderId: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
     if (startDate || endDate) {
       query.createdAt = {};
-      if (startDate) query.createdAt.$gte = new Date(startDate);
-      if (endDate) query.createdAt.$lte = new Date(endDate);
+      const parsedStart = startDate ? new Date(startDate) : null;
+      const parsedEnd = endDate ? new Date(endDate) : null;
+      if (parsedStart && !isNaN(parsedStart)) query.createdAt.$gte = parsedStart;
+      if (parsedEnd && !isNaN(parsedEnd)) query.createdAt.$lte = parsedEnd;
     }
+
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
 
     const total = await Transaction.countDocuments(query);
     const transactions = await Transaction.find(query)
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+      .skip((pageNum - 1) * limitNum)
+      .limit(limitNum);
 
-    res.json({ success: true, transactions, total, page: parseInt(page), limit: parseInt(limit) });
+    res.json({ success: true, transactions, total, page: pageNum, limit: limitNum });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -255,7 +285,7 @@ exports.exportCSV = async (req, res) => {
         t.orderId, t.paymentId || '', t.amount, t.status, t.plan, t.email || '', t.createdAt.toISOString()
       ])
     ];
-    const csv = rows.map(r => r.join(',')).join('\n');
+    const csv = rows.map(r => r.map(escapeCSVField).join(',')).join('\n');
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename=transactions.csv');
     res.send(csv);
